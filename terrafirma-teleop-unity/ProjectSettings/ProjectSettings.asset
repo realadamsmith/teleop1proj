@@ -1,0 +1,13 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!129 &1
+PlayerSettings:
+  m_ObjectHideFlags: 0
+  productName: TerraFirmaTeleop
+  companyName: TerraFirmaPrototype
+  defaultScreenWidth: 1920
+  defaultScreenHeight: 1080
+  m_ActiveColorSpace: 1
+  applicationIdentifier:
+    Standalone: com.terrafirma.prototype.teleop
+  bundleVersion: 0.1.0
