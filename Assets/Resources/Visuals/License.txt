@@ -1,0 +1,22 @@
+TerraOps third-party visual assets
+
+Scanned soil: Ground048 by ambientCG
+Source: https://ambientcg.com/view?id=Ground048
+Files: Terrain/Ground048_1K-JPG_Color.jpg, _NormalGL.jpg, _AmbientOcclusion.jpg
+License: Creative Commons CC0 1.0 Universal
+License statement: https://docs.ambientcg.com/license/
+
+Animated humanoid: Male_LongSleeve by Quaternius, Animated Men Pack
+Creator source: https://quaternius.com/packs/animatedmen.html
+Downloaded from the public redistribution:
+https://github.com/MrGreenCheezz/FarmOnline/tree/main/Assets/ExternalAssets/Quaternius/AnimatedMen
+File: Workers/Male_LongSleeve.fbx
+License: Creative Commons CC0 1.0 Universal, as stated on the creator's pack page.
+TerraOps adds high-visibility clothing details, a helmet, URP material conversion,
+and procedural work gestures. Idle, walking and running clips come from the FBX.
+
+CC0 permits copying, modification and redistribution, including commercial use.
+Full legal text: https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+Machinery rigs, procedural construction props and contact effects are project code,
+not imported models. No Mixamo clips or paid assets are included.

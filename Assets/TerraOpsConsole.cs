@@ -81,6 +81,7 @@ public class TerraOpsConsole : MonoBehaviour
     // Scene
     ExcavatorRig rig;
     Camera cam;
+    Light sun;
     Transform digMound, dumpMound, environmentProps;
     GroundPatch ground;
     SiteOps siteOps;
@@ -88,6 +89,7 @@ public class TerraOpsConsole : MonoBehaviour
     ParticleSystem dust;
     Vector3 camTarget;
     Vector3 siteFocus = Vector3.zero;
+    Vector3 sitePanVelocity;
     float camYaw = 35f, camPitch = 24f, camDist = 19f;
     bool cabView;
     bool autoFrame = true;
@@ -135,22 +137,24 @@ public class TerraOpsConsole : MonoBehaviour
         if (!Connected || !focused) requireRelease = true;
         else if (!ShiftHeld) requireRelease = false;
 
-        if (focused && Input.GetKeyDown(KeyCode.Space)) RequestEstop();
-        if (focused && Input.GetKeyDown(KeyCode.R)) RequestReset();
+        if (focused && !siteOps.Active && Input.GetKeyDown(KeyCode.Space)) RequestEstop();
+        if (focused && !siteOps.Active && Input.GetKeyDown(KeyCode.R)) RequestReset();
         if (Input.GetKeyDown(KeyCode.Escape)) selecting = false;
-        if (focused && Input.GetKeyDown(KeyCode.V)) ToggleCabView();
+        if (focused && !siteOps.Active && Input.GetKeyDown(KeyCode.V)) ToggleCabView();
         if (focused && Input.GetKeyDown(KeyCode.H)) hudHidden = !hudHidden;
         if (focused && Input.GetKeyDown(KeyCode.T)) siteOps.Toggle();
-        if (focused && Input.GetKeyDown(KeyCode.F)) autoFrame = !autoFrame;
+        if (focused && !siteOps.Active && Input.GetKeyDown(KeyCode.F)) autoFrame = !autoFrame;
 
         UpdateHudMetrics();
         UpdatePicking();
+        UpdateDaylight();
         if (!siteOps.Active) UpdateVisuals();
     }
 
     void LateUpdate()
     {
         if (cam == null) return;
+        if (siteOps.Active && siteOps.UpdateUnitCamera()) { sitePanVelocity = Vector3.zero; return; }
         if (cabView && rig != null && !siteOps.Active)
         {
             if (Input.GetMouseButton(1))
@@ -176,9 +180,21 @@ public class TerraOpsConsole : MonoBehaviour
         float distance = camDist;
         if (siteOps.Active)
         {
-            var pan = new Vector3(Axis(KeyCode.RightArrow, KeyCode.LeftArrow), 0,
-                Axis(KeyCode.UpArrow, KeyCode.DownArrow));
-            siteFocus += Quaternion.Euler(0, camYaw, 0) * pan * (camDist * 0.6f * Time.deltaTime);
+            var pan = Vector3.zero;
+            if (focused && !siteOps.PlanTextFocused)
+            {
+                pan = new Vector3(Axis(KeyCode.RightArrow, KeyCode.LeftArrow), 0,
+                    Axis(KeyCode.UpArrow, KeyCode.DownArrow));
+                if (siteOps.CanPanWithWasd)
+                    pan += new Vector3(Axis(KeyCode.D, KeyCode.A), 0, Axis(KeyCode.W, KeyCode.S));
+                pan = Vector3.ClampMagnitude(pan, 1f);
+            }
+            float maxSpeed = Mathf.Clamp(camDist * 0.6f, 5f, 60f);
+            var targetVelocity = Quaternion.Euler(0, camYaw, 0) * pan * maxSpeed;
+            if (!focused || siteOps.PlanTextFocused) sitePanVelocity = Vector3.zero;
+            else sitePanVelocity = Vector3.MoveTowards(sitePanVelocity, targetVelocity,
+                (pan.sqrMagnitude > 0f ? 65f : 85f) * Mathf.Min(Time.unscaledDeltaTime, 0.05f));
+            siteFocus += sitePanVelocity * Mathf.Min(Time.unscaledDeltaTime, 0.05f);
             siteFocus.x = Mathf.Clamp(siteFocus.x, -90f, 90f);
             siteFocus.z = Mathf.Clamp(siteFocus.z, -90f, 90f);
             focus = siteFocus;
@@ -215,6 +231,7 @@ public class TerraOpsConsole : MonoBehaviour
         selecting = false;
         if (on)
         {
+            sitePanVelocity = Vector3.zero;
             if (cabView) ToggleCabView();
             camPitch = 42f;
             camDist = 65f;
@@ -466,12 +483,9 @@ public class TerraOpsConsole : MonoBehaviour
 
     void BuildScene()
     {
-        var soilTexture = SiteBuilder.SoilTexture();
-        var soil = SiteBuilder.Mat(Color.white, 0f, 0.05f);
-        soil.mainTexture = soilTexture;
-        soil.mainTextureScale = new Vector2(60, 60);
-        var pileSoil = SiteBuilder.Mat(new Color(0.55f, 0.42f, 0.3f), 0f, 0.1f);
-        pileSoil.mainTexture = soilTexture;
+        var soil = SiteBuilder.SoilMaterial();
+        var pileSoil = new Material(soil);
+        pileSoil.mainTextureScale = new Vector2(3f, 3f);
 
         var existing = GameObject.Find("Overview Camera");
         if (existing != null) Destroy(existing);
@@ -486,12 +500,14 @@ public class TerraOpsConsole : MonoBehaviour
         SetupPostProcessing(cameraObject);
 
         var sunObject = new GameObject("Sun");
-        var sun = sunObject.AddComponent<Light>();
+        sun = sunObject.AddComponent<Light>();
         sun.type = LightType.Directional;
         sun.color = new Color(1f, 0.95f, 0.86f);
         sun.intensity = 1.25f;
         sun.shadows = LightShadows.Soft;
         sun.shadowStrength = 0.85f;
+        sun.shadowBias = 0.04f;
+        sun.shadowNormalBias = 0.25f;
         sunObject.transform.rotation = Quaternion.Euler(42f, -35f, 0f);
         SiteBuilder.ApplyAtmosphere(sun);
 
@@ -526,6 +542,26 @@ public class TerraOpsConsole : MonoBehaviour
         poseInit = false;
     }
 
+    void UpdateDaylight()
+    {
+        if (sun == null) return;
+        float angle = (siteOps.SiteClockMinutes / 60f - 6f) * 15f;
+        float daylight = Mathf.Clamp01((Mathf.Sin(angle * Mathf.Deg2Rad) + 0.1f) / 0.8f);
+        sun.transform.rotation = Quaternion.Euler(angle, -35f, 0f);
+        sun.intensity = Mathf.Lerp(0.02f, 1.25f, daylight);
+        sun.color = Color.Lerp(new Color(1f, 0.55f, 0.3f), new Color(1f, 0.95f, 0.86f), daylight);
+        RenderSettings.ambientIntensity = Mathf.Lerp(0.25f, 1f, daylight);
+        RenderSettings.ambientSkyColor = Color.Lerp(new Color(0.025f, 0.035f, 0.065f),
+            new Color(0.55f, 0.65f, 0.78f), daylight);
+        RenderSettings.ambientEquatorColor = Color.Lerp(new Color(0.018f, 0.022f, 0.035f),
+            new Color(0.38f, 0.4f, 0.42f), daylight);
+        RenderSettings.ambientGroundColor = Color.Lerp(new Color(0.008f, 0.008f, 0.012f),
+            new Color(0.2f, 0.16f, 0.12f), daylight);
+        RenderSettings.fogColor = Color.Lerp(new Color(0.12f, 0.15f, 0.2f), new Color(0.72f, 0.79f, 0.86f), daylight);
+        if (RenderSettings.skybox != null && RenderSettings.skybox.HasProperty("_Exposure"))
+            RenderSettings.skybox.SetFloat("_Exposure", Mathf.Lerp(0.18f, 1.05f, daylight));
+    }
+
     void SetupPostProcessing(GameObject cameraObject)
     {
         var data = cameraObject.AddComponent<UniversalAdditionalCameraData>();
@@ -535,25 +571,20 @@ public class TerraOpsConsole : MonoBehaviour
 
         var profile = ScriptableObject.CreateInstance<VolumeProfile>();
         var bloom = profile.Add<Bloom>();
-        bloom.intensity.Override(0.5f);
-        bloom.threshold.Override(1.0f);
-        bloom.scatter.Override(0.7f);
+        bloom.intensity.Override(0.15f);
+        bloom.threshold.Override(1.2f);
+        bloom.scatter.Override(0.45f);
         var tonemapping = profile.Add<Tonemapping>();
         tonemapping.mode.Override(TonemappingMode.ACES);
         var adjustments = profile.Add<ColorAdjustments>();
-        adjustments.postExposure.Override(0.35f);
-        adjustments.contrast.Override(14f);
-        adjustments.saturation.Override(10f);
+        adjustments.postExposure.Override(0.1f);
+        adjustments.contrast.Override(5f);
+        adjustments.saturation.Override(-4f);
         var balance = profile.Add<WhiteBalance>();
-        balance.temperature.Override(8f);
+        balance.temperature.Override(3f);
         var vignette = profile.Add<Vignette>();
-        vignette.intensity.Override(0.22f);
+        vignette.intensity.Override(0.06f);
         vignette.smoothness.Override(0.5f);
-        var aberration = profile.Add<ChromaticAberration>();
-        aberration.intensity.Override(0.08f);
-        var grain = profile.Add<FilmGrain>();
-        grain.type.Override(FilmGrainLookup.Thin1);
-        grain.intensity.Override(0.15f);
 
         var volume = new GameObject("Post-processing").AddComponent<Volume>();
         volume.isGlobal = true;
@@ -804,15 +835,26 @@ public class TerraOpsConsole : MonoBehaviour
         Fill(TopBar, panel);
         Text(new Rect(20, 12, 420, 30), "TERRAOPS  //  EXCAVATOR CONSOLE", null, true);
         Text(new Rect(20, 36, 420, 24), "SIMULATION ONLY – no real machinery is connected", amber);
+        int minutes = Mathf.FloorToInt(siteOps.SiteClockMinutes);
+        string clock = string.Format("{0:00}:{1:00}  {2}", minutes / 60, minutes % 60,
+            !siteOps.HasSiteClock ? "UNSYNCED" : siteOps.SiteOnShift ? "WORK HOURS" : "OFF SHIFT");
+        Text(new Rect(vw / 2f - 130, 48, 260, 16), clock, muted, false, TextAnchor.UpperCenter);
+        if (siteOps.CanSkipMorning && GUI.Button(new Rect(vw / 2f + 200, 16, 145, 34), "SKIP TO 07:00", button))
+            siteOps.SkipMorning();
         string linkText = SimulatingLinkLoss ? "LINK LOST (SIMULATED)" : connected ? "LINK OK" : "NO LINK";
         Text(new Rect(vw - 360, 12, 340, 30), linkText + (connected ? "  " + latencyMs.ToString("0") + " ms" : ""),
             connected ? green : red, true, TextAnchor.UpperRight);
-        Text(new Rect(vw - 460, 36, 440, 24), connected ? "SIM E-STOP: " + (t.estop ? "ENGAGED" : "clear")
-            : connectionError, connected && t.estop ? red : muted, false, TextAnchor.UpperRight);
+        Text(new Rect(vw - 460, 36, 440, 24), siteOps.Active ? siteOps.ControlStatus
+            : connected ? "SIM E-STOP: " + (t.estop ? "ENGAGED" : "clear")
+            : connectionError, !siteOps.Active && connected && t.estop ? red : muted, false, TextAnchor.UpperRight);
 
-        GUI.enabled = !siteOps.Active;
-        if (GUI.Button(new Rect(vw / 2f - 190, 16, 180, 34), cabView ? "ORBIT VIEW (V)" : "CAB VIEW (V)", button))
-            ToggleCabView();
+        GUI.enabled = !siteOps.Active || siteOps.HasUnitView;
+        if (GUI.Button(new Rect(vw / 2f - 190, 16, 180, 34),
+            siteOps.Active ? "UNIT VIEW (F1)" : cabView ? "ORBIT VIEW (V)" : "CAB VIEW (V)", button))
+        {
+            if (siteOps.Active) siteOps.ToggleUnitView();
+            else ToggleCabView();
+        }
         GUI.enabled = true;
         if (GUI.Button(new Rect(vw / 2f + 10, 16, 180, 34), siteOps.Active ? "TELEOP (T)" : "SITE OPS (T)", button))
             siteOps.Toggle();

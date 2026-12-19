@@ -388,7 +388,7 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(403, {"error": "Forbidden"})
             return
         if self.path not in ("/control", "/task", "/fault", "/fleet/job", "/fleet/fault", "/fleet/plan",
-                             "/fleet/validate-plan"):
+                             "/fleet/validate-plan", "/fleet/manual"):
             self._reply(404, {"error": "Not found"})
             return
         if self.headers.get("Content-Type") != "application/json":
@@ -407,6 +407,7 @@ class Handler(BaseHTTPRequestHandler):
             handler = {"/control": simulator.control, "/task": simulator.task,
                        "/fault": simulator.set_fault,
                        "/fleet/job": fleet.job, "/fleet/fault": fleet.fault, "/fleet/plan": fleet.plan,
+                       "/fleet/manual": fleet.manual_control,
                        "/fleet/validate-plan": fleet.validate_plan}[self.path]
             state = handler(data)
         except (ValueError, UnicodeDecodeError) as exc:

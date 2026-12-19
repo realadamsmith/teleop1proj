@@ -229,6 +229,28 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("error", result)
 
+    def test_manual_takeover_api_requires_owned_token_and_sequence(self):
+        headers = {"Content-Type": "application/json"}
+        status, state = self.request("POST", "/fleet/manual",
+                                     json.dumps({"action": "take", "unit": "DR-1"}), headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(state["schema"], 12)
+        token = state["control_token"]
+        try:
+            status, state = self.request("POST", "/fleet/manual",
+                                         json.dumps({"action": "input", "token": token, "seq": 1,
+                                                     "enable": True, "lift": 1}), headers)
+            self.assertEqual(status, 200)
+            self.assertEqual(state["manual"]["unit"], "DR-1")
+            status, _ = self.request("POST", "/fleet/manual",
+                                     json.dumps({"action": "release", "token": "wrong"}), headers)
+            self.assertEqual(status, 400)
+        finally:
+            status, state = self.request("POST", "/fleet/manual",
+                                         json.dumps({"action": "release", "token": token}), headers)
+            self.assertEqual(status, 200)
+            self.assertIsNone(state["manual"])
+
     def test_rejects_browser_origin_and_untrusted_host(self):
         status, _ = self.request("GET", "/state", headers={"Origin": "https://example.com"})
         self.assertEqual(status, 403)

@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 // A fine-grained heightfield that sits in the flat work area so soil can show a crater and track marks.
@@ -17,6 +19,7 @@ public sealed class GroundPatch
     readonly Vector2[] padCenters = new Vector2[8];
     readonly float[] padAngles = new float[8];
     readonly Mesh mesh;
+    readonly Dictionary<string, int> terrainRevisions = new Dictionary<string, int>();
     bool dirty;
     float lastRebuild;
 
@@ -24,8 +27,14 @@ public sealed class GroundPatch
     float craterRadius, craterDepth;
     bool hasCrater;
 
-    Vector2 lastStamp;
-    bool hasStamp;
+    const int ContactCapacity = 2048;
+    readonly Dictionary<string, Vector2> lastStamps = new Dictionary<string, Vector2>();
+    readonly Vector3[] contactVertices = new Vector3[ContactCapacity * 4];
+    readonly Vector3[] contactNormals = new Vector3[ContactCapacity * 4];
+    readonly Vector2[] contactUvs = new Vector2[ContactCapacity * 4];
+    readonly int[] contactTriangles = new int[ContactCapacity * 6];
+    readonly Mesh contactMesh;
+    int contactCursor, contactCount;
 
     public GroundPatch(Material material)
     {
@@ -66,9 +75,30 @@ public sealed class GroundPatch
         var go = new GameObject("Work area ground");
         go.AddComponent<MeshFilter>().sharedMesh = mesh;
         go.AddComponent<MeshRenderer>().sharedMaterial = material;
+        var contacts = new GameObject("Bounded visual track and tyre impressions");
+        contacts.transform.SetParent(go.transform, false);
+        contactMesh = new Mesh { name = "Ground contact patches" };
+        contactMesh.MarkDynamic();
+        contacts.AddComponent<MeshFilter>().sharedMesh = contactMesh;
+        var contactRenderer = contacts.AddComponent<MeshRenderer>();
+        contactRenderer.sharedMaterial = new Material(material) { color = material.color * 0.62f };
+        contactRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        for (int i = 0; i < ContactCapacity; i++)
+        {
+            for (int corner = 0; corner < 4; corner++) contactNormals[i * 4 + corner] = Vector3.up;
+            int v = i * 4, t0 = i * 6;
+            contactTriangles[t0] = v; contactTriangles[t0 + 1] = v + 1; contactTriangles[t0 + 2] = v + 2;
+            contactTriangles[t0 + 3] = v + 2; contactTriangles[t0 + 4] = v + 1; contactTriangles[t0 + 5] = v + 3;
+        }
     }
 
     int Index(float world) => Mathf.Clamp(Mathf.RoundToInt((world + Half) / Step), 0, n - 1);
+
+    public float HeightAt(Vector3 point)
+    {
+        int index = Index(point.z) * n + Index(point.x);
+        return pad[index] + crater[index] + tracks[index];
+    }
 
     public float CraterDepthAt(Vector2 point)
     {
@@ -129,25 +159,55 @@ public sealed class GroundPatch
     // Presses grooves into the soil for each track as the machine moves.
     public void StampTracks(Vector3 position, float yawDegrees)
     {
+        StampTracks("demo", position, yawDegrees, 1.15f, 0.34f, TrackDepth);
+    }
+
+    public void StampTracks(string unit, Vector3 position, float yawDegrees, float spacing, float width, float depth)
+    {
         var current = new Vector2(position.x, position.z);
-        if (!hasStamp) { lastStamp = current; hasStamp = true; return; }
+        Vector2 lastStamp;
+        if (!lastStamps.TryGetValue(unit, out lastStamp))
+        {
+            lastStamps[unit] = current;
+            return;
+        }
         float moved = Vector2.Distance(current, lastStamp);
-        if (moved < 0.2f) return;
+        if (moved < 0.35f) return;
+        lastStamps[unit] = current;
+        if (moved > 6f) return;
         float yaw = yawDegrees * Mathf.Deg2Rad;
         var right = new Vector2(Mathf.Cos(yaw), -Mathf.Sin(yaw));
-        int steps = Mathf.CeilToInt(moved / 0.2f);
+        var forward = new Vector2(Mathf.Sin(yaw), Mathf.Cos(yaw));
+        int steps = Mathf.CeilToInt(moved / 0.35f);
         for (int s = 1; s <= steps; s++)
         {
             var center = Vector2.Lerp(lastStamp, current, (float)s / steps);
-            for (int side = -1; side <= 1; side += 2) Stamp(center + right * (side * 1.15f));
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var point = center + right * (side * spacing);
+                Stamp(point, width, depth);
+                Contact(point, right * width, forward * 0.09f);
+            }
         }
-        lastStamp = current;
         dirty = true;
     }
 
-    void Stamp(Vector2 point)
+    void Contact(Vector2 point, Vector2 right, Vector2 forward)
     {
-        const float width = 0.34f;
+        int start = contactCursor * 4;
+        var corners = new[] { point - right + forward, point + right + forward,
+            point - right - forward, point + right - forward };
+        for (int i = 0; i < 4; i++)
+        {
+            contactVertices[start + i] = new Vector3(corners[i].x, 0f, corners[i].y);
+            contactUvs[start + i] = corners[i] / 6f;
+        }
+        contactCursor = (contactCursor + 1) % ContactCapacity;
+        contactCount = Mathf.Min(ContactCapacity, contactCount + 1);
+    }
+
+    void Stamp(Vector2 point, float width, float depth)
+    {
         for (int iz = Index(point.y - width); iz <= Index(point.y + width); iz++)
         {
             for (int ix = Index(point.x - width); ix <= Index(point.x + width); ix++)
@@ -156,7 +216,7 @@ public sealed class GroundPatch
                 float d = Vector2.Distance(new Vector2(x, z), point) / width;
                 if (d >= 1f) continue;
                 int i = iz * n + ix;
-                tracks[i] = Mathf.Min(tracks[i], -TrackDepth * (1f - d * d));
+                tracks[i] = Mathf.Min(tracks[i], -depth * (1f - d * d));
             }
         }
     }
@@ -223,6 +283,52 @@ public sealed class GroundPatch
         return Rect.MinMaxRect(center.x - reach, center.y - reach, center.x + reach, center.y + reach);
     }
 
+    public void ClearTerrain()
+    {
+        lastStamps.Clear();
+        Array.Clear(tracks, 0, tracks.Length);
+        contactCursor = contactCount = 0;
+        contactMesh.Clear();
+        terrainRevisions.Clear();
+        Array.Clear(pad, 0, pad.Length);
+        dirty = true;
+    }
+
+    public void SetTerrain(FleetSite[] sites, FleetTerrain[] terrain)
+    {
+        bool changed = terrainRevisions.Count != terrain.Length;
+        foreach (var grid in terrain)
+        {
+            int revision;
+            if (!terrainRevisions.TryGetValue(grid.site, out revision) || revision != grid.revision) changed = true;
+        }
+        if (!changed) return;
+        terrainRevisions.Clear();
+        Array.Clear(pad, 0, pad.Length);
+        Array.Clear(padDepths, 0, padDepths.Length);
+        foreach (var grid in terrain)
+        {
+            var site = Array.Find(sites, value => value.id == grid.site);
+            if (site == null) throw new ArgumentException("Terrain has no matching site");
+            terrainRevisions[grid.site] = grid.revision;
+            float radians = site.rotation * Mathf.Deg2Rad;
+            float c = Mathf.Cos(radians), s = Mathf.Sin(radians);
+            float reach = Mathf.Sqrt(site.width * site.width + site.length * site.length) / 2f;
+            for (int iz = Index(site.z - reach); iz <= Index(site.z + reach); iz++)
+                for (int ix = Index(site.x - reach); ix <= Index(site.x + reach); ix++)
+                {
+                    float dx = -Half + ix * Step - site.x, dz = -Half + iz * Step - site.z;
+                    float x = c * dx - s * dz + site.width / 2f;
+                    float z = s * dx + c * dz + site.length / 2f;
+                    if (x < 0f || x > site.width || z < 0f || z > site.length) continue;
+                    int col = Mathf.Clamp(Mathf.FloorToInt(x / site.width * grid.cols), 0, grid.cols - 1);
+                    int row = Mathf.Clamp(Mathf.FloorToInt(z / site.length * grid.rows), 0, grid.rows - 1);
+                    pad[iz * n + ix] = grid.elevations[row * grid.cols + col];
+                }
+        }
+        dirty = true;
+    }
+
     public void Apply()
     {
         if (!dirty || Time.unscaledTime - lastRebuild < 0.1f) return;
@@ -230,6 +336,16 @@ public sealed class GroundPatch
         mesh.vertices = vertices;
         mesh.RecalculateNormals();
         mesh.RecalculateBounds();
+        if (contactCount > 0)
+        {
+            for (int i = 0; i < contactCount * 4; i++)
+                contactVertices[i].y = HeightAt(contactVertices[i]) + 0.012f;
+            contactMesh.vertices = contactVertices;
+            contactMesh.normals = contactNormals;
+            contactMesh.uv = contactUvs;
+            contactMesh.SetTriangles(contactTriangles, 0, contactCount * 6, 0);
+            contactMesh.RecalculateBounds();
+        }
         lastRebuild = Time.unscaledTime;
         dirty = false;
     }

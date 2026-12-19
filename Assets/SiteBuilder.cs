@@ -42,11 +42,85 @@ public static class SiteBuilder
     public static Material Mat(Color color, float metallic = 0f, float smoothness = 0.3f)
     {
         if (standard == null) standard = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-        var material = new Material(standard) { color = color };
+        var material = new Material(standard) { color = color, enableInstancing = true };
         material.SetFloat("_Metallic", metallic);
         material.SetFloat("_Glossiness", smoothness);
         material.SetFloat("_Smoothness", smoothness);
         return material;
+    }
+
+    public static Material SoilMaterial()
+    {
+        var color = Resources.Load<Texture2D>("Visuals/Terrain/Ground048_1K-JPG_Color");
+        var normal = Resources.Load<Texture2D>("Visuals/Terrain/Ground048_1K-JPG_NormalGL");
+        var occlusion = Resources.Load<Texture2D>("Visuals/Terrain/Ground048_1K-JPG_AmbientOcclusion");
+        if (color == null || normal == null || occlusion == null)
+            throw new System.InvalidOperationException("TerraOps soil maps are missing; reimport Resources/Visuals");
+        var material = Mat(new Color(0.88f, 0.81f, 0.7f), 0f, 0.08f);
+        material.name = "Scanned dry soil (CC0 ambientCG Ground048)";
+        material.mainTexture = color;
+        // Terrain UVs are in six-metre units; the scan covers 1.4 metres.
+        material.mainTextureScale = Vector2.one * (6f / 1.4f);
+        material.SetTexture("_BumpMap", normal);
+        material.SetFloat("_BumpScale", 0.65f);
+        material.EnableKeyword("_NORMALMAP");
+        material.SetTexture("_OcclusionMap", occlusion);
+        material.SetFloat("_OcclusionStrength", 0.65f);
+        material.EnableKeyword("_OCCLUSIONMAP");
+        return material;
+    }
+
+    public static Material Glass()
+    {
+        var material = Mat(new Color(0.21f, 0.34f, 0.38f, 0.3f), 0.1f, 0.88f);
+        material.SetFloat("_Surface", 1f);
+        material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+        material.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+        material.SetFloat("_ZWrite", 0f);
+        material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        material.SetOverrideTag("RenderType", "Transparent");
+        material.renderQueue = (int)RenderQueue.Transparent;
+        return material;
+    }
+
+    public static void DetailCab(Transform parent, Vector3 center, Vector3 size, Material paint, Material steel)
+    {
+        for (int x = -1; x <= 1; x += 2)
+            for (int z = -1; z <= 1; z += 2)
+                Box("ROPS cab pillar", parent, center + new Vector3(x * size.x * 0.48f, 0f, z * size.z * 0.48f),
+                    new Vector3(0.065f, size.y, 0.065f), steel);
+        Box("Cab lower rail", parent, center + Vector3.down * size.y * 0.45f,
+            new Vector3(size.x, 0.12f, size.z), paint);
+        Box("Operator seat", parent, center + new Vector3(0f, -0.3f, -size.z * 0.15f),
+            new Vector3(size.x * 0.45f, 0.18f, size.z * 0.45f), steel);
+        Box("Seat back", parent, center + new Vector3(0f, -0.08f, -size.z * 0.32f),
+            new Vector3(size.x * 0.45f, 0.5f, 0.12f), steel);
+        for (int side = -1; side <= 1; side += 2)
+        {
+            Cyl("Control lever", parent, center + new Vector3(side * size.x * 0.26f, -0.05f, size.z * 0.12f),
+                0.045f, 0.28f, Quaternion.Euler(12f, 0f, 0f), steel);
+            Box("Work lamp housing", parent, center + new Vector3(side * size.x * 0.4f, size.y * 0.5f, size.z * 0.53f),
+                new Vector3(0.18f, 0.12f, 0.09f), steel);
+        }
+        var wiper = Box("Windshield wiper", parent, center + new Vector3(0f, 0.03f, size.z * 0.51f),
+            new Vector3(0.025f, size.y * 0.5f, 0.025f), steel);
+        wiper.localRotation = Quaternion.Euler(0f, 0f, -25f);
+    }
+
+    public static void DetailEngine(Transform parent, Vector3 center, Vector3 size, Material steel)
+    {
+        for (int i = 0; i < 7; i++)
+            Box("Radiator louvre", parent, center + new Vector3(0f, (i - 3) * size.y / 8f, size.z * 0.51f),
+                new Vector3(size.x * 0.8f, 0.025f, 0.045f), steel);
+        for (int side = -1; side <= 1; side += 2)
+        {
+            Box("Engine access seam", parent, center + new Vector3(side * size.x * 0.51f, 0f, 0f),
+                new Vector3(0.02f, size.y * 0.7f, size.z * 0.8f), steel);
+            for (int step = 0; step < 3; step++)
+                Box("Anti-slip access step", parent,
+                    center + new Vector3(side * (size.x * 0.5f + 0.12f), -size.y * 0.5f - step * 0.2f, -size.z * 0.2f),
+                    new Vector3(0.25f, 0.05f, 0.45f), steel);
+        }
     }
 
     static Transform Part(PrimitiveType type, string name, Transform parent, Vector3 position,
@@ -107,7 +181,7 @@ public static class SiteBuilder
         var paint = Mat(new Color(0.96f, 0.66f, 0.08f), 0.15f, 0.6f);
         var steel = Mat(new Color(0.16f, 0.17f, 0.18f), 0.6f, 0.4f);
         var rubber = Mat(new Color(0.06f, 0.06f, 0.065f), 0f, 0.12f);
-        var glass = Mat(new Color(0.1f, 0.2f, 0.23f), 0.9f, 0.95f);
+        var glass = Glass();
         var chrome = Mat(new Color(0.8f, 0.8f, 0.83f), 1f, 0.9f);
         var beacon = Mat(new Color(1f, 0.55f, 0.05f), 0f, 0.8f);
         beacon.EnableKeyword("_EMISSION");
@@ -151,6 +225,19 @@ public static class SiteBuilder
                 Box("Cab pillar", swing, new Vector3(-0.72f + sx * 0.48f, 1.0f, 0.15f + sz * 0.63f),
                     new Vector3(0.07f, 1.05f, 0.07f), steel);
         Box("Cab roof", swing, new Vector3(-0.72f, 1.56f, 0.15f), new Vector3(1.1f, 0.09f, 1.45f), paint);
+        DetailCab(swing, new Vector3(-0.72f, 1f, 0.15f), new Vector3(0.98f, 1f, 1.3f), paint, steel);
+        DetailEngine(swing, new Vector3(0f, 0.8f, -0.95f), new Vector3(2.3f, 0.95f, 1.3f), steel);
+        for (int side = -1; side <= 1; side += 2)
+        {
+            Cyl("Track tensioner", root, new Vector3(side * 1.15f, 0.43f, 1.55f),
+                0.22f, 0.72f, AlongX, chrome);
+            for (int bolt = 0; bolt < 6; bolt++)
+            {
+                float a = bolt * Mathf.PI / 3f;
+                Cyl("Sprocket bolt", root, new Vector3(side * 1.51f, 0.43f + Mathf.Cos(a) * 0.15f,
+                    -1.55f + Mathf.Sin(a) * 0.15f), 0.045f, 0.04f, AlongX, chrome);
+            }
+        }
         Box("Boom foot", swing, new Vector3(0, 0.55f, 0.35f), new Vector3(0.9f, 0.7f, 0.9f), paint);
 
         var boom = Joint("Boom", swing, new Vector3(0, 0.8f, 0.5f));
@@ -194,7 +281,10 @@ public static class SiteBuilder
             RenderSettings.skybox = sky;
         }
         RenderSettings.sun = sun;
-        RenderSettings.ambientMode = AmbientMode.Skybox;
+        RenderSettings.ambientMode = AmbientMode.Trilight;
+        RenderSettings.ambientSkyColor = new Color(0.55f, 0.65f, 0.78f);
+        RenderSettings.ambientEquatorColor = new Color(0.38f, 0.4f, 0.42f);
+        RenderSettings.ambientGroundColor = new Color(0.2f, 0.16f, 0.12f);
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
         RenderSettings.fogDensity = 0.0025f;
@@ -435,5 +525,50 @@ public static class SiteBuilder
             boulder.name = "Boulder";
         }
         return props;
+    }
+
+    public static void BuildSiteYard(Transform parent)
+    {
+        var wood = Mat(new Color(0.48f, 0.33f, 0.18f), 0f, 0.15f);
+        var steel = Mat(new Color(0.25f, 0.27f, 0.28f), 0.55f, 0.28f);
+        var blue = Mat(new Color(0.18f, 0.32f, 0.43f), 0.2f, 0.3f);
+        var concrete = Mat(new Color(0.53f, 0.52f, 0.47f), 0f, 0.1f);
+        var tape = Mat(new Color(0.9f, 0.72f, 0.16f), 0f, 0.2f);
+        var root = new GameObject("Visual-only perimeter staging yard").transform;
+        root.SetParent(parent, false);
+        Box("Site office", root, new Vector3(-42f, 1.4f, -95f), new Vector3(7f, 2.8f, 3f), blue);
+        Box("Office door", root, new Vector3(-43.8f, 1.1f, -93.47f), new Vector3(1f, 2.2f, 0.06f), steel);
+        Box("Office window", root, new Vector3(-40.8f, 1.7f, -93.46f), new Vector3(1.7f, 0.9f, 0.07f), Glass());
+        for (int i = 0; i < 10; i++)
+            Box("Office corrugation", root, new Vector3(-45f + i * 0.65f, 1.4f, -93.48f),
+                new Vector3(0.035f, 2.5f, 0.035f), steel);
+        for (int stack = 0; stack < 4; stack++)
+        {
+            float x = -26f + stack * 4f;
+            for (int board = 0; board < 5; board++)
+                Box("Material pallet board", root, new Vector3(x, 0.17f, -94.5f + board * 0.28f),
+                    new Vector3(2.6f, 0.1f, 0.22f), wood);
+            for (int side = -1; side <= 1; side += 2)
+                Box("Pallet bearer", root, new Vector3(x + side, 0.07f, -94f), new Vector3(0.15f, 0.14f, 1.6f), wood);
+            for (int layer = 0; layer < 3; layer++)
+                Box("Stacked form panels", root, new Vector3(x, 0.3f + layer * 0.14f, -94f),
+                    new Vector3(2.4f, 0.1f, 1.4f), wood);
+        }
+        for (int row = 0; row < 3; row++)
+            for (int bar = 0; bar < 8; bar++)
+                Cyl("Staged rebar bundle", root, new Vector3(5f + bar * 0.1f, 0.15f + row * 0.08f, -94f),
+                    0.055f, 5f, AlongZ, steel);
+        for (int pipe = 0; pipe < 4; pipe++)
+            Cyl("Drainage pipe stock", root, new Vector3(18f + pipe * 0.9f, 0.4f, -94.5f),
+                0.75f, 3.5f, AlongZ, concrete);
+        for (int sign = 0; sign < 4; sign++)
+        {
+            float x = 33f + sign * 2.5f;
+            Box("Pedestrian barrier foot", root, new Vector3(x, 0.08f, -93f), new Vector3(1.8f, 0.16f, 0.6f), concrete);
+            Box("Pedestrian barrier", root, new Vector3(x, 0.8f, -93f), new Vector3(1.7f, 0.22f, 0.08f), tape);
+            for (int side = -1; side <= 1; side += 2)
+                Cyl("Barrier upright", root, new Vector3(x + side * 0.65f, 0.5f, -93f),
+                    0.07f, 0.9f, Quaternion.identity, steel);
+        }
     }
 }
